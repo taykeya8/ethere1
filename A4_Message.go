@@ -47,14 +47,7 @@ var (
 			if err != nil {
 				return fmt.Errorf("Receive p2p message fail: %v", err)
 			}
-
-			// decode the message and check the contents
-			var decodedmsg string
-			err = inmsg.Decode(&decodedmsg)
-			if err != nil {
-				return fmt.Errorf("Decode p2p message fail: %v", err)
-			}
-			demo.Log.Info("received message", "peer", p, "msg", decodedmsg)
+			demo.Log.Info("received message", "peer", p, "msg", inmsg)
 
 			// terminate the protocol
 			return nil
