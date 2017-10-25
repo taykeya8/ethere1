@@ -5,10 +5,10 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"strconv"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/contracts/chequebook"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/log"
 	"github.com/ethereum/go-ethereum/node"
@@ -31,41 +31,24 @@ func newService(bzzdir string, bzzport int, bzznetworkid uint64) func(ctx *node.
 			demo.Log.Crit("private key generate servicenode 'left' fail: %v")
 		}
 
-		// create the swarm overlay address
-		chbookaddr := crypto.PubkeyToAddress(privkey.PublicKey)
-
-		// configure and create a swarm instance
-		//bzzdir := stack.InstanceDir() // todo: what is the difference between this and datadir?
-
+		// create necessary swarm params
+		var ensApi chequebook.Backend = nil
 		swapEnabled := false
 		syncEnabled := false
 		pssEnabled := true
 		cors := "*"
-
-		bzzconfig, err := bzzapi.NewConfig(bzzdir, chbookaddr, privkey, bzznetworkid)
-		bzzconfig.Port = fmt.Sprintf("%s", bzzport)
+		checkbookaddr := crypto.PubkeyToAddress(privkey.PublicKey)
+		bzzconfig, err := bzzapi.NewConfig(bzzdir, checkbookaddr, privkey, bzznetworkid)
 		if err != nil {
 			demo.Log.Crit("unable to configure swarm", "err", err)
 		}
-		return swarm.NewSwarm(ctx, nil, bzzconfig, swapEnabled, syncEnabled, cors, pssEnabled)
+		bzzconfig.Port = fmt.Sprintf("%d", bzzport)
+
+		return swarm.NewSwarm(ctx, ensApi, bzzconfig, swapEnabled, syncEnabled, cors, pssEnabled)
 	}
 }
 
 func main() {
-
-	// get the input params
-	l_port, err := strconv.Atoi(os.Args[1])
-	if err != nil {
-		demo.Log.Crit(err.Error())
-	}
-	r_port, err := strconv.Atoi(os.Args[2])
-	if err != nil {
-		demo.Log.Crit(err.Error())
-	}
-	networkid, err := strconv.Atoi(os.Args[3])
-	if err != nil {
-		demo.Log.Crit(err.Error())
-	}
 
 	// create two nodes
 	l_stack, err := demo.NewServiceNode(demo.P2PDefaultPort, 0, 0)
@@ -77,20 +60,13 @@ func main() {
 		demo.Log.Crit(err.Error())
 	}
 
-	// load the private key from the file content
-	//keyfile := filepath.Join(stack.DataDir(), "nodekey")
-	//prvkey, err := crypto.LoadECDSA(keyid)
-	//if err != nil {
-	//	return nil, fmt.Errorf("privkey fail: %v", prvkey)
-	//}
-
-	// register the service bundles
-	l_svc := newService(l_stack.InstanceDir(), l_port, uint64(networkid))
+	// register the pss activated bzz services
+	l_svc := newService(l_stack.InstanceDir(), demo.BzzDefaultPort, demo.BzzDefaultNetworkId)
 	err = l_stack.Register(l_svc)
 	if err != nil {
 		demo.Log.Crit("servicenode 'left' pss register fail", "err", err)
 	}
-	r_svc := newService(r_stack.InstanceDir(), r_port, uint64(networkid))
+	r_svc := newService(r_stack.InstanceDir(), demo.BzzDefaultPort+1, demo.BzzDefaultNetworkId)
 	err = r_stack.Register(r_svc)
 	if err != nil {
 		demo.Log.Crit("servicenode 'right' pss register fail", "err", err)
@@ -106,7 +82,7 @@ func main() {
 		demo.Log.Crit("servicenode start failed", "err", err)
 	}
 
-	// connect the nodes
+	// connect the nodes to the middle
 	l_stack.Server().AddPeer(r_stack.Server().Self())
 
 	// get the rpc clients
@@ -116,13 +92,11 @@ func main() {
 	// wait until the state of the swarm overlay network is ready
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	go func() {
-		err = demo.WaitHealthy(ctx, 2, l_rpcclient, r_rpcclient)
-		if err != nil {
-			demo.Log.Crit("health check fail", "err", err)
-		}
-	}()
-	//time.Sleep(time.Second)
+	err = demo.WaitHealthy(ctx, 2, l_rpcclient, r_rpcclient)
+	if err != nil {
+		demo.Log.Crit("health check fail", "err", err)
+	}
+	time.Sleep(time.Second) // because the healthy does not work
 
 	// get a valid topic byte
 	var topic pss.Topic
@@ -136,11 +110,11 @@ func main() {
 	msgC := make(chan pss.APIMsg)
 	sub, err := r_rpcclient.Subscribe(context.Background(), "pss", msgC, "receive", topic)
 
-	// get the receiver's swarm overlay address
+	// get the recipient node's swarm overlay address
 	var r_bzzaddr []byte
 	err = r_rpcclient.Call(&r_bzzaddr, "pss_baseAddr")
 	if err != nil {
-		demo.Log.Crit("pss get addr fail", "err", err)
+		demo.Log.Crit("pss get pubkey fail", "err", err)
 	}
 
 	// get the receiver's public key
@@ -151,7 +125,7 @@ func main() {
 	}
 
 	// make the sender aware of the receiver's public key
-	err = l_rpcclient.Call(&r_pubkey, "pss_setPeerPublicKey", r_pubkey, topic, r_bzzaddr)
+	err = l_rpcclient.Call(nil, "pss_setPeerPublicKey", r_pubkey, topic, r_bzzaddr)
 	if err != nil {
 		demo.Log.Crit("pss get pubkey fail", "err", err)
 	}
@@ -171,7 +145,7 @@ func main() {
 	inmsg := <-msgC
 	demo.Log.Info("pss received", "msg", string(inmsg.Msg), "from", fmt.Sprintf("%x", inmsg.Key))
 
-	// bring down the servicenode
+	// bring down the servicenodes
 	sub.Unsubscribe()
 	r_rpcclient.Close()
 	l_rpcclient.Close()
