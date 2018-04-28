@@ -1,4 +1,4 @@
-// pss send-to-self hello world
+// pss send symmetrically encrypted message
 package main
 
 import (
@@ -140,7 +140,7 @@ func main() {
 		demo.Log.Crit("pss set symkey fail", "err", err)
 	}
 
-	// send message using asymmetric encryption
+	// send message using symmetric encryption
 	// since it's sent to ourselves, it will not go through pss forwarding
 	err = l_rpcclient.Call(nil, "pss_sendSym", l_symkeyid, topic, common.ToHex([]byte("bar")))
 	if err != nil {
